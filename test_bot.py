@@ -422,6 +422,16 @@ class _R:
     def raise_for_status(self): pass
 _real_get, bot.requests.get = bot.requests.get, lambda url, headers=None, timeout=None: _seen.update(headers) or _R()
 assert bot.fetch("https://www.theguardian.com/world/rss") == b"<rss/>" and _seen["User-Agent"].startswith("bot-morning-news/")
+assert bot.fetch("https://www.haaretz.com/srv/haaretz-latest-headlines") == b"<rss/>" and _seen["User-Agent"] == "Mozilla/5.0"  # 30.11: 403 to the bot UA
+_tries = []
+def _flaky(url, headers=None, timeout=None):
+    _tries.append(timeout)
+    if len(_tries) == 1:
+        raise bot.requests.Timeout("read timeout")
+    return _R()
+bot.requests.get, _sleep, bot.time.sleep = _flaky, bot.time.sleep, lambda s: None
+assert bot.fetch("http://openinsider.com/screener", timeout=30) == b"<rss/>" and _tries == [30, 30]  # a timeout gets a second try
+bot.time.sleep = _sleep
 bot.requests.get = _real_get
 
 print("ok")

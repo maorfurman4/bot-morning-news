@@ -118,7 +118,7 @@ FEEDS = {
         ("Engadget", "https://www.engadget.com/rss.xml"),
         ("The Verge", "https://www.theverge.com/rss/tech/index.xml"),
         (None, gn("robotics")),
-        ("The Register", "https://www.theregister.com/headlines.atom"),
+        ("The Register", "https://www.theregister.com/headlines.rss"),
         ("Electrek", "https://electrek.co/feed/"),
         (None, gn("site:reuters.com technology")),
     ],
@@ -197,12 +197,22 @@ def fail(section: str, ex) -> None:
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 
-# The Guardian (CDN) answers a bare "Mozilla/5.0" with 403 every run (27.11); a named bot UA gets 200, and so do all the other feeds
-FEED_UA = "bot-morning-news/1.0 (+https://github.com/maorfurman4/bot-morning-news)"
+# Each CDN wants something else: the Guardian 403s a bare "Mozilla/5.0" (27.11) but takes a named bot UA;
+# Haaretz/TheMarker 403 the named UA (30.11) and take "Mozilla/5.0". So: "Mozilla/5.0", and the bot UA only where asked.
+FEED_UA = "Mozilla/5.0"
+BOT_UA = "bot-morning-news/1.0 (+https://github.com/maorfurman4/bot-morning-news)"
+BOT_UA_HOSTS = ("theguardian.com",)
 
-def fetch(url: str) -> bytes:
+def fetch(url: str, timeout: float = 15) -> bytes:
+    ua = BOT_UA if any(h in url for h in BOT_UA_HOSTS) else FEED_UA
     for wait in (3, 8, None):  # Google News מחזיר לפעמים 503/429 לרגע — מחכים ומנסים שוב (08/11/2026)
-        resp = requests.get(url, headers={"User-Agent": FEED_UA}, timeout=15)
+        try:
+            resp = requests.get(url, headers={"User-Agent": ua}, timeout=timeout)
+        except (requests.Timeout, requests.ConnectionError):
+            if wait is None:
+                raise
+            time.sleep(wait)  # OpenInsider timed out 12 times in two weeks; a second try usually answers
+            continue
         if resp.status_code not in (429, 503) or wait is None:
             break
         time.sleep(wait)
@@ -355,7 +365,7 @@ def parse_insiders(page: str, now: datetime) -> list:
 
 def get_insiders(now: datetime) -> list:
     try:
-        return parse_insiders(fetch(INSIDERS_URL).decode("utf-8", "ignore"), now)
+        return parse_insiders(fetch(INSIDERS_URL, timeout=30).decode("utf-8", "ignore"), now)  # a slow page, not a dead one
     except Exception as ex:
         fail("רכישות פנים (OpenInsider)", ex)
         return []
