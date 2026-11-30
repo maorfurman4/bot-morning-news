@@ -432,6 +432,26 @@ def _flaky(url, headers=None, timeout=None):
 bot.requests.get, _sleep, bot.time.sleep = _flaky, bot.time.sleep, lambda s: None
 assert bot.fetch("http://openinsider.com/screener", timeout=30) == b"<rss/>" and _tries == [30, 30]  # a timeout gets a second try
 bot.time.sleep = _sleep
+
+# נדל"ן: נושא עם מקורות, ושורת נתונים מהקוד (הלמ"ס + בנק ישראל); מקור שנכשל — החלק שלו לא מוצג
+assert "realestate" in bot.TOPICS and list(bot.TOPICS)[-1] == "realestate" and len(bot.FEEDS["realestate"]) == 5
+assert bot.trusted("ביזפורטל") and bot.trusted("כלכליסט")
+CBS = {"year": 2026, "percent": -0.2, "percentYear": -1.5, "month": 8, "monthDesc": "אוגוסט"}
+BOI = {"currentInterest": 3.25, "nextInterestDate": "2027-01-04T00:00:00Z", "lastPublishedDate": "2026-11-23T15:59:58Z"}
+assert bot.housing_line(CBS, BOI) == ('📊 מחירי הדירות: ירידה של 1.5% בשנה (הלמ"ס, אוגוסט) · '
+                                      "ריבית בנק ישראל: 3.25% (ההחלטה הבאה ב-4.1)")
+assert bot.housing_line(None, {"currentInterest": 3.25}) == "📊 ריבית בנק ישראל: 3.25%"  # CSV fallback has no next date
+assert bot.housing_line(dict(CBS, percentYear=2.0), None) == '📊 מחירי הדירות: עלייה של 2.0% בשנה (הלמ"ס, אוגוסט)'
+assert bot.housing_line(None, None) == ""
+_pages = {bot.CBS_HOUSING_URL: b"oops", bot.BOI_RATE_CSV: b"SERIES_CODE,TIME_PERIOD,OBS_VALUE\nMNT_RIB_BOI_D,2026-11-30,3.25\n"}
+def _boi(url, headers=None, timeout=None):
+    if url == bot.BOI_RATE_URL:
+        raise bot.requests.Timeout("read timeout")
+    return type("R", (_R,), {"content": _pages[url]})()
+bot.requests.get, bot.time.sleep, _fails = _boi, lambda s: None, len(bot.FAILURES)
+assert bot.get_housing() == "📊 ריבית בנק ישראל: 3.25%" and len(bot.FAILURES) == _fails + 1  # CBS broke (reported), BOI from CSV
+bot.time.sleep = _sleep
 bot.requests.get = _real_get
+assert bot.topic_blocks("realestate", {"realestate": [], "realestate_data": "📊 x"})[0] == "📊 x"
 
 print("ok")

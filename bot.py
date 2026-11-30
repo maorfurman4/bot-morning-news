@@ -97,6 +97,9 @@ FEEDS = {
         (None, gn("site:kan.org.il", "he")),
         (None, gn("site:mako.co.il", "he")),
         (None, gn("site:jpost.com")),
+        ("N12", "https://rcs.mako.co.il/rss/31750a2610f26110VgnVCM1000005201000aRCRD.xml"),
+        ("ynet מבזקים", "https://www.ynet.co.il/Integration/StoryRss1854.xml"),
+        ("גלובס", "https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=2"),
     ],
     "ai": [
         (None, gn("site:techcrunch.com artificial intelligence")),  # the site itself answers 403 to GitHub (20/11/2026)
@@ -108,6 +111,7 @@ FEEDS = {
         ("The Decoder", "https://the-decoder.com/feed/"),
         (None, gn("site:reuters.com artificial intelligence")),
         (None, gn("OpenAI OR Anthropic OR Google Gemini")),
+        ("Geektime", "https://www.geektime.co.il/feed/"),
     ],
     "tech": [
         ("BBC", "https://feeds.bbci.co.uk/news/technology/rss.xml"),
@@ -121,6 +125,8 @@ FEEDS = {
         ("The Register", "https://www.theregister.com/headlines.rss"),
         ("Electrek", "https://electrek.co/feed/"),
         (None, gn("site:reuters.com technology")),
+        ("Geektime", "https://www.geektime.co.il/feed/"),
+        ("גלובס", "https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=594"),
     ],
     "world": [
         ("BBC", "https://feeds.bbci.co.uk/news/world/rss.xml"),
@@ -131,6 +137,8 @@ FEEDS = {
         ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html"),
         ("New York Times", "https://rss.nytimes.com/services/xml/rss/nyt/World.xml"),
         (None, gn("site:apnews.com world")),
+        ("ynetnews", "https://www.ynetnews.com/Integration/StoryRss3082.xml"),
+        ("Jerusalem Post", "https://www.jpost.com/rss/rssfeedsfrontpage.aspx"),
     ],
     "sport": [
         (None, gn(lang="he", topic="SPORTS"), 15),  # מה שחם עכשיו בספורט בישראל, מדורג
@@ -161,6 +169,13 @@ FEEDS = {
         (None, gn("site:bloomberg.com markets")),
         (None, gn("site:reuters.com markets")),
     ],
+    "realestate": [
+        ("גלובס נדל\"ן", "https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=607"),
+        ("ynet נדל\"ן", "https://www.ynet.co.il/Integration/StoryRss8315.xml"),
+        (None, gn('site:calcalist.co.il נדל"ן', "he")),
+        (None, gn('site:bizportal.co.il נדל"ן', "he")),
+        (None, gn('נדל"ן OR "מחירי הדירות" OR משכנתאות', "he")),
+    ],
 }
 
 # מקורות מהימנים — רק הם נשארים מהמאגרים
@@ -171,7 +186,7 @@ TRUSTED = (
     "techcrunch", "the verge", "wired", "ars technica", "engadget", "mit technology review", "the decoder",
     "ieee", "fortune", "business insider", "the information", "new york times", "france 24", "the register",
     "times of israel", "haaretz", "jerusalem post", "i24", "ynet", "mako", "n12",
-    "globes", "calcalist", "themarker", "הארץ", "גלובס", "כלכליסט", "דה מרקר",
+    "globes", "calcalist", "themarker", "bizportal", "ביזפורטל", "הארץ", "גלובס", "כלכליסט", "דה מרקר",
     "מעריב", "כאן 11", "וואלה", "ישראל היום", "חדשות 13", "רשת 13", "פנאי פלוס", "sport5", "ספורט 1", "היום",
 )
 
@@ -201,7 +216,7 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 # Haaretz/TheMarker 403 the named UA (30.11) and take "Mozilla/5.0". So: "Mozilla/5.0", and the bot UA only where asked.
 FEED_UA = "Mozilla/5.0"
 BOT_UA = "bot-morning-news/1.0 (+https://github.com/maorfurman4/bot-morning-news)"
-BOT_UA_HOSTS = ("theguardian.com",)
+BOT_UA_HOSTS = ("theguardian.com", "api.cbs.gov.il")  # CBS resets a bare "Mozilla/5.0" (30.11)
 
 def fetch(url: str, timeout: float = 15) -> bytes:
     ua = BOT_UA if any(h in url for h in BOT_UA_HOSTS) else FEED_UA
@@ -375,6 +390,43 @@ def fmt_insider(i: dict) -> str:
     return (f'• <a href="http://openinsider.com/{esc(i["ticker"])}"><b>{esc(i["ticker"])}</b></a> ({esc(i["company"][:28].rstrip(" ,."))}) — '
             f"{i['role']} קנה ב-<b>{v}</b>, במחיר {esc(i['price'])}")
 
+# שורת נתונים קבועה בראש הנדל"ן — מספרים מדויקים מהמקור, בלי AI; מקור שנכשל פשוט לא מוצג
+CBS_HOUSING_URL = "https://api.cbs.gov.il/index/data/price?id=40010&format=json&download=false&last=2"
+BOI_RATE_URL = "https://boi.org.il/PublicApi/GetInterest"
+BOI_RATE_CSV = ("https://edge.boi.gov.il/FusionEdgeServer/sdmx/v2/data/dataflow/BOI.STATISTICS/BR/1.0/MNT_RIB_BOI_D"
+                "?format=csv&lastNObservations=1")  # boi.org.il timed out once from GitHub
+
+def housing_line(cbs: dict | None, boi: dict | None) -> str:
+    """cbs = החודש האחרון במדד מחירי הדירות; boi = {"currentInterest", "nextInterestDate"?}. None = המקור נכשל."""
+    parts = []
+    if cbs:
+        pct = cbs["percentYear"]
+        parts.append(f"מחירי הדירות: {move(pct >= 0, f'{abs(pct):.1f}%')} בשנה (הלמ\"ס, {esc(cbs['monthDesc'])})")
+    if boi:
+        nxt = _date(boi.get("nextInterestDate") or "")
+        parts.append(f"ריבית בנק ישראל: {float(boi['currentInterest']):.2f}%" + (f" (ההחלטה הבאה ב-{nxt.day}.{nxt.month})" if nxt else ""))
+    return "📊 " + " · ".join(parts) if parts else ""
+
+def get_housing() -> str:
+    cbs = boi = None
+    try:
+        cbs = json.loads(fetch(CBS_HOUSING_URL))["month"][0]["date"][0]
+        float(cbs["percentYear"]), cbs["monthDesc"]
+    except Exception as ex:
+        cbs = None
+        fail("מחירי הדירות (הלמ\"ס)", ex)
+    try:
+        boi = json.loads(fetch(BOI_RATE_URL, timeout=10))
+        float(boi["currentInterest"])
+    except Exception:
+        try:
+            head, *_, last = fetch(BOI_RATE_CSV, timeout=10).decode().strip().splitlines()
+            boi = {"currentInterest": float(dict(zip(head.split(","), last.split(",")))["OBS_VALUE"])}
+        except Exception as ex:
+            boi = None
+            fail("ריבית בנק ישראל", ex)
+    return housing_line(cbs, boi)
+
 # תוצאות רשמיות של קבוצות ישראליות באירופה — כדי שהתוצאה בבלוק "אמש במגרשים" תהיה מדויקת
 # (ליגת העל — אין מקור חינמי; שם התוצאה מגיעה מהכתבה)
 ISRAELI = re.compile(r"Hapoel|Maccabi|Beitar|Bnei |Tel[- ]?Aviv|Jerusalem|Haifa|Be.?er|Holon|Netanya|Herzliya|Ashdod|Petah|Ness Ziona|"
@@ -481,6 +533,11 @@ TOPICS = {
               "מספר, שם או סיבה; השני — הקשר, ציטוט, תגובה או מה הלאה. אם יש רק פרט אחד — משפט אחד, בלי להמציא. "
               "אם בכתבה אין פרט נוסף, החזר bottom_line ריק (\"\") — לא לחזור על הכותרת במילים אחרות. "
               "בלי \"המשמעות\" ובלי ניתוח."),
+    "realestate": ("🏠", "נדל\"ן",  # אחרון: מוצג אחרי שוק ההון (render)
+                   "נדל\"ן בישראל, בעיניים של מי ששוכר או קונה דירה: מחירי דירות ושכירות, משכנתאות וריבית, החלטות של בנק ישראל "
+                   "והממשלה (מיסוי, דירה בהנחה, תוכניות דיור), ופרויקטים גדולים של בנייה ותחבורה שמשנים אזור. "
+                   "בלי יחצ\"נות של יזמים וחברות (השקת פרויקט, \"שיא מכירות\", מבצעי מימון) ובלי כתבות קידום. "
+                   "נדל\"ן בחו\"ל — רק אם זה נוגע ישירות לישראלים. מספרים — רק כמו שכתובים בכתבה."),
 }
 
 RULES = """
@@ -985,7 +1042,7 @@ def topic_blocks(key: str, ai: dict, shown: set | None = None) -> list:
         seen |= {ITEMS[i]["link"] for _, ids in shown_rows for i in ids}
         labels = [re.sub(r"[\"'״׳]", "", r["label"]) for r, _ in shown_rows]
     else:
-        labels = []
+        block, labels = ai.get(f"{key}_data") or "", []  # שורת נתונים קבועה מהקוד (נדל"ן)
     out, per_source, names, spare = [], {}, set(), []
     titles = [set(re.findall(r"\w{4,}", as_text(e.get("title")))) for e in ai.get(key) or []]
     rare = {w for t in titles for w in t if sum(w in x for x in titles) >= 2} - COMMON if key in LIGHT else set()
@@ -1071,7 +1128,7 @@ def render(today: datetime, market_rows: list, close_date, holdings: dict, ai: d
     date = f"<i>{today:%d/%m/%Y}</i>"
     shown = set()  # כתבה שהוצגה בנושא אחד לא חוזרת בנושא אחר
     public = [(f"{icon} <b>{name}</b> · {date}", topic_blocks(key, ai, shown)) for key, (icon, name, _) in TOPICS.items()]
-    public.append((f"📈 <b>שוק ההון</b> · {date}", market))
+    public.insert(list(TOPICS).index("realestate"), (f"📈 <b>שוק ההון</b> · {date}", market))  # נדל"ן אחרי שוק ההון
     private = [
         (f"💼 <b>המניות שלך</b> · {date}", mine if holdings else []),
         ("⚠️ <b>בוט החדשות — מה לא עבד היום:</b>", ["\n".join(FAILURES)] if FAILURES else []),
@@ -1130,6 +1187,7 @@ def build() -> list:
     with station("market", "מושך מדדים, מט\"ח ומניות") as st:
         market_rows, close_date = get_markets()
         holdings = get_holdings()
+        housing = get_housing()
         st.done(f"{len(market_rows)} מדדים ו-{len(holdings)} מניות", indices=len(market_rows), holdings=len(holdings))
     with station("insiders", "בודק קניות של בעלי עניין") as st:
         insiders = get_insiders(datetime.now(timezone.utc))
@@ -1187,6 +1245,7 @@ def build() -> list:
                     ai[f"{key}_he"] = result.get("he_names") if isinstance(result.get("he_names"), dict) else {}
         st.done(f"נכתבו {written} מתוך {len(jobs)} נושאים", done=written, of=len(jobs))
     ai["sport_results"] = results
+    ai["realestate_data"] = housing
     count = lambda: {k: len(ai.get(k) or []) for k in TOPICS}
     total = lambda: sum(count().values())
     print(f"🔎 candidates: {count()}")
