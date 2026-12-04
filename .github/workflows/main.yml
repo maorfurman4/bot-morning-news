@@ -2,9 +2,10 @@ name: Daily Morning Briefing Analyst
 
 on:
   # ההפעלה הרגילה: Vercel Cron ביוסי (bot-task-calendar/vercel.json) קורא ל-workflow_dispatch כל בוקר
-  # ב-06:00–06:59 (חורף) / 07:00–07:59 (קיץ). ה-schedule כאן רק גיבוי — GitHub מאחר אותו ב-3–6 שעות
+  # ב-06:00–06:59 (חורף) / 07:00–07:59 (קיץ). ה-schedule כאן רק גיבוי, אחרי ההפעלה הרגילה
+  # (4.12: ב-01:30 GitHub איחר רק 36 דק' — הגיבוי יצא ראשון ב-04:06 וההפעלה הרגילה שלחה שוב)
   schedule:
-    - cron: '30 1 * * *'
+    - cron: '30 5 * * *'
   workflow_dispatch: # מאפשר לך להריץ ידנית בלחיצת כפתור
     inputs:
       dry_run:
@@ -30,12 +31,13 @@ jobs:
 
     steps:
     - name: Skip if today's brief was already sent
-      # רק בגיבוי המתוזמן: אם הבריף כבר נשלח היום (ע"י Vercel) — לא שולחים פעמיים
-      if: github.event_name == 'schedule'
+      # כל ריצה אמיתית (גיבוי או הפעלה רגילה): אם הבריף כבר נשלח היום — לא שולחים פעמיים.
+      # תצוגה מקדימה / בדיקה בפרטי לא נבדקות (לא שולחות לערוץ)
+      if: ${{ !inputs.dry_run && inputs.test_topics == '' && github.ref == 'refs/heads/main' }}
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        sent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow main.yml --status success \
+        sent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow main.yml --branch main --status success \
                --created ">=$(date -u +%F)" --json databaseId -q length)
         echo "already sent today: $sent"
         if [ "$sent" -gt 0 ]; then echo "SKIP=1" >> "$GITHUB_ENV"; fi
