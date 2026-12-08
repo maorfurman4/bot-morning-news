@@ -308,9 +308,14 @@ real_g, bot.ask_gemini = bot.ask_gemini, lambda s, p: {"texts": [t.replace("בי
 bot.proofread(ai)
 assert ai["world"][0]["title"] == "פרצת Binance" and ai["world"][0]["bottom_line"] == "עלה 3%"
 bot.ask_gemini = lambda s, p: {"texts": ["רק אחד"]}
+real_ai, n_fail = bot.ask_ai, len(bot.FAILURES)
+bot.ask_ai = lambda s, p: {"texts": [t.replace("Binance", "ביננס") for t in p["texts"]]}  # Gemini עמוס → OpenAI מגיה, בלי התראה
 bot.proofread(ai)
-assert ai["world"][0]["title"] == "פרצת Binance" and bot.FAILURES[-1].startswith("• <b>מגיה")
-bot.ask_gemini, bot.GEMINI_API_KEY = real_g, key
+assert ai["world"][0]["title"] == "פרצת ביננס" and len(bot.FAILURES) == n_fail
+bot.ask_ai = lambda s, p: (_ for _ in ()).throw(RuntimeError("down"))
+bot.proofread(ai)
+assert ai["world"][0]["title"] == "פרצת ביננס" and bot.FAILURES[-1].startswith("• <b>מגיה")
+bot.ask_gemini, bot.ask_ai, bot.GEMINI_API_KEY = real_g, real_ai, key
 # the first Gemini model is gone (404): the next one answers; both gone: an error
 class _G:
     def __init__(self, code): self.status_code, self.ok, self.text = code, code == 200, "x"
