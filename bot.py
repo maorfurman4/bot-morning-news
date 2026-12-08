@@ -784,12 +784,19 @@ def proofread(ai: dict) -> None:
     if not GEMINI_API_KEY or not slots:
         return
     texts = [d[f] for d, f in slots]
-    try:
-        fixed = ask_gemini(PROOF, {"texts": texts}).get("texts")
-        if not isinstance(fixed, list) or len(fixed) != len(texts):
-            raise ValueError(f"expected {len(texts)} texts, got {len(fixed) if isinstance(fixed, list) else type(fixed).__name__}")
-    except Exception as ex:
-        fail("מגיה (Gemini)", ex)
+    fixed = None
+    # 8.12: שני מודלי Gemini החזירו 503 (עומס) — המגיה עובר למודל של OpenAI; התראה רק כששניהם נכשלו
+    for name, ask in (("Gemini", ask_gemini), ("OpenAI", ask_ai)):
+        try:
+            fixed = ask(PROOF, {"texts": texts}).get("texts")
+            if not isinstance(fixed, list) or len(fixed) != len(texts):
+                raise ValueError(f"expected {len(texts)} texts, got {len(fixed) if isinstance(fixed, list) else type(fixed).__name__}")
+            break
+        except Exception as ex:
+            print(f"⚠️ proofread via {name} failed: {ex}")
+            fixed, last = None, ex
+    if fixed is None:
+        fail("מגיה (Gemini ו-OpenAI)", last)
         return
     changed = rejected = 0
     for (d, f), old, new in zip(slots, texts, fixed):
