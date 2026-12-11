@@ -54,7 +54,8 @@
 
 ## מתי
 כל בוקר ב-06:00–06:59 בחורף / 07:00–07:59 בקיץ — Vercel Cron בפרויקט של יוסי (bot-task-calendar) מפעיל את
-`.github/workflows/main.yml`. ה-schedule של GitHub נשאר כגיבוי, ומדלג אם הבריף כבר נשלח היום (GitHub מאחר אותו ב-3–6 שעות).
+`.github/workflows/main.yml`. אין גיבוי של GitHub (הורד 11.12: איחר עד 20 שעות ושלח בריף שני בלילה); ריצה שנייה באותו יום
+מדלגת אם הבריף כבר נשלח.
 הרצה ידנית: Actions → "Daily Morning Briefing Analyst" → Run workflow.
 
 ## קבצים
