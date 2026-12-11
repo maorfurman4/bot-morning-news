@@ -1,11 +1,8 @@
 name: Daily Morning Briefing Analyst
 
 on:
-  # ההפעלה הרגילה: Vercel Cron ביוסי (bot-task-calendar/vercel.json) קורא ל-workflow_dispatch כל בוקר
-  # ב-06:00–06:59 (חורף) / 07:00–07:59 (קיץ). ה-schedule כאן רק גיבוי, אחרי ההפעלה הרגילה
-  # (4.12: ב-01:30 GitHub איחר רק 36 דק' — הגיבוי יצא ראשון ב-04:06 וההפעלה הרגילה שלחה שוב)
-  schedule:
-    - cron: '30 5 * * *'
+  # ההפעלה היחידה: Vercel Cron ביהלי (bot-task-calendar/vercel.json) קורא ל-workflow_dispatch כל בוקר.
+  # 11.12: הורד ה-schedule של GitHub (גיבוי) — חודש בלי שהציל בוקר אחד, ב-10.12 יצא באיחור של 20 שעות ושלח בריף שני ב-23:13
   workflow_dispatch: # מאפשר לך להריץ ידנית בלחיצת כפתור
     inputs:
       dry_run:
@@ -42,10 +39,6 @@ jobs:
                --created ">=$(date -u +%F)" --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
         echo "already sent today: $sent"
         if [ "$sent" -gt 0 ]; then echo "SKIP=1" >> "$GITHUB_ENV"; fi
-        # הגיבוי ש-GitHub מאחר בשעות (10.12 יצא ב-23:13) — אחרי 12:00 בישראל בריף בוקר כבר לא שולחים
-        if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%H)" -ge 10 ]; then
-          echo "backup run too late ($(date -u +%H:%M) UTC) — skipping"; echo "SKIP=1" >> "$GITHUB_ENV"
-        fi
 
     - name: Checkout repository
       if: env.SKIP != '1'
