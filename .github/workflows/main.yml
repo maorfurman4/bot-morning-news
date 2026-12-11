@@ -37,10 +37,15 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        sent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow main.yml --branch main --status success \
-               --created ">=$(date -u +%F)" --json databaseId -q length)
+        # 10.12: הסינון --status success של GitHub פספס את ריצת 04:00 שהצליחה — סופרים הצלחות בעצמנו
+        sent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow main.yml --branch main --limit 50 \
+               --created ">=$(date -u +%F)" --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
         echo "already sent today: $sent"
         if [ "$sent" -gt 0 ]; then echo "SKIP=1" >> "$GITHUB_ENV"; fi
+        # הגיבוי ש-GitHub מאחר בשעות (10.12 יצא ב-23:13) — אחרי 12:00 בישראל בריף בוקר כבר לא שולחים
+        if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%H)" -ge 10 ]; then
+          echo "backup run too late ($(date -u +%H:%M) UTC) — skipping"; echo "SKIP=1" >> "$GITHUB_ENV"
+        fi
 
     - name: Checkout repository
       if: env.SKIP != '1'
