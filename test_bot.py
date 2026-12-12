@@ -460,3 +460,64 @@ bot.requests.get = _real_get
 assert bot.topic_blocks("realestate", {"realestate": [], "realestate_data": "📊 x"})[0] == "📊 x"
 
 print("ok")
+
+# 12.12: שליחה לטלגרם — כל תקלה אפשרית (הבריף נחתך אחרי 2 הודעות ב-Connection reset)
+class _R:
+    def __init__(self, code, body=None):
+        self.status_code, self._b = code, body or {}
+        self.text = str(self._b)
+    def json(self):
+        return self._b
+def _run(script, text="<b>שלום</b> &amp; עולם", **kw):
+    """script: רשימת תשובות (חריגה או _R) לפי הסדר → (מה נשלח, כמה חיכה)"""
+    sent, waits, q = [], [], list(script)
+    def post(url, **k):
+        sent.append(dict(k["json"]))
+        r = q.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    saved = bot.requests.post, bot.time.sleep, bot.TELEGRAM_TOKEN
+    bot.requests.post, bot.time.sleep, bot.TELEGRAM_TOKEN = post, waits.append, "123:SECRET"
+    try:
+        return sent, waits, bot.send_to_telegram(text, "1", **kw)
+    finally:
+        bot.requests.post, bot.time.sleep, bot.TELEGRAM_TOKEN = saved
+CE, OK = bot.requests.ConnectionError, _R(200, {"ok": True})
+# חיבור שנפל פעמיים → בשלישית עובר; ההמתנות גדלות
+sent, waits, _ = _run([CE("reset"), CE("reset"), OK])
+assert len(sent) == 3 and waits == [5, 10], (sent, waits)
+# timeout → גם מנוסה שוב
+sent, waits, _ = _run([bot.requests.ReadTimeout("slow"), OK])
+assert len(sent) == 2
+# 429 → מחכה כמה שטלגרם ביקש, עד 60
+sent, waits, _ = _run([_R(429, {"description": "Too Many Requests", "parameters": {"retry_after": 7}}), OK])
+assert waits == [7], waits
+sent, waits, _ = _run([_R(429, {"parameters": {"retry_after": 600}}), OK])
+assert waits == [60], waits
+# 502 → עוד ניסיון
+sent, waits, _ = _run([_R(502), OK])
+assert len(sent) == 2
+# HTML שבור → אותה הודעה כטקסט רגיל, מיד
+sent, waits, _ = _run([_R(400, {"description": "Bad Request: can't parse entities"}), OK])
+assert "parse_mode" not in sent[1] and sent[1]["text"] == "שלום & עולם" and waits == [], sent
+# ערוץ לא קיים / הבוט הוסר → בלי ניסיון חוזר, עם הסיבה
+for code in (400, 403):
+    try:
+        _run([_R(code, {"description": "chat not found"})])
+        raise AssertionError("should raise")
+    except RuntimeError as ex:
+        assert "chat not found" in str(ex)
+# נכשל כל הניסיונות → זורק, והטוקן לא בהודעה
+try:
+    _run([CE("Max retries exceeded with url: /bot123:SECRET/sendMessage")] * 4)
+    raise AssertionError("should raise")
+except RuntimeError as ex:
+    assert "SECRET" not in str(ex) and "***" in str(ex), ex
+# ארוכה מ-4096 → מפוצלת לפי שורות, כל חלק בגבול
+long_text = "\n".join(f"שורה {i} " + "א" * 80 for i in range(120))
+sent, waits, _ = _run([OK] * 10, text=long_text)
+assert len(sent) >= 3 and all(len(m["text"]) <= 4000 for m in sent)
+assert "\n".join(m["text"] for m in sent) == long_text
+assert all(len(p) <= 4000 for p in bot.split_message("א" * 9000))
+print("ok")
