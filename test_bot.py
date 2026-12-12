@@ -460,3 +460,26 @@ bot.requests.get = _real_get
 assert bot.topic_blocks("realestate", {"realestate": [], "realestate_data": "📊 x"})[0] == "📊 x"
 
 print("ok")
+
+# 12.12: חיבור לטלגרם שנפל באמצע (Connection reset) הפיל את הריצה אחרי 2 הודעות — עכשיו מנסה שוב
+class _OK:
+    status_code, text = 200, "ok"
+_tries = []
+def _flaky(url, **k):
+    _tries.append(k["json"]["text"])
+    if len(_tries) < 3:
+        raise bot.requests.ConnectionError("Connection reset by peer")
+    return _OK()
+real_post, real_sleep = bot.requests.post, bot.time.sleep
+bot.requests.post, bot.time.sleep = _flaky, lambda s: None
+bot.send_to_telegram("שלום", "1")
+assert _tries == ["שלום"] * 3, _tries
+_tries.clear()
+bot.requests.post = lambda url, **k: (_tries.append(1), (_ for _ in ()).throw(bot.requests.ConnectionError("down")))
+try:
+    bot.send_to_telegram("x", "1")
+    raise AssertionError("should give up")
+except bot.requests.ConnectionError:
+    assert len(_tries) == 3, _tries
+bot.requests.post, bot.time.sleep = real_post, real_sleep
+print("ok")

@@ -1170,11 +1170,20 @@ def chunks(blocks: list, limit: int = 3900) -> list:
 # =============================================================================
 
 def send_to_telegram(text: str, chat_id: str = "") -> None:
-    resp = requests.post(
-        f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
-        json={"chat_id": chat_id or CHAT_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
-        timeout=30,
-    )
+    # 12.12: "Connection reset" באמצע הבריף הפיל את הריצה אחרי 2 הודעות. 3 ניסיונות, 5 שניות ביניהם.
+    # shortcut: חיבור שנפל אחרי שטלגרם קיבל את ההודעה יכול לשלוח אותה פעמיים — עדיף מבריף חתוך
+    for attempt in range(3):
+        try:
+            resp = requests.post(
+                f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+                json={"chat_id": chat_id or CHAT_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
+                timeout=30,
+            )
+            break
+        except requests.ConnectionError:
+            if attempt == 2:
+                raise
+            time.sleep(5)
     if resp.status_code != 200:
         # בלי זה ההרצה ב-Actions מסומנת כהצלחה גם כשההודעה לא הגיעה
         raise RuntimeError(f"Telegram {resp.status_code}: {resp.text[:300]}")
@@ -1321,11 +1330,20 @@ if __name__ == "__main__":
         heads = [f"{TOPICS[k][0]} <b>{TOPICS[k][1]}</b>" if k in TOPICS else "📈 <b>שוק ההון</b>" for k in only]
         public, private, CHANNEL_ID = [m for m in public if any(h in m for h in heads)], [], ""
     with station("courier", "שולח את הבריף בטלגרם") as st:
-        for msg, chat in [(m, CHANNEL_ID or CHAT_ID) for m in public] + [(m, CHAT_ID) for m in private]:
+        out = [(m, CHANNEL_ID or CHAT_ID) for m in public] + [(m, CHAT_ID) for m in private]
+        for n, (msg, chat) in enumerate(out):
             if "--dry-run" in sys.argv:
                 print(f"[{'channel' if chat == CHANNEL_ID and CHANNEL_ID else 'private'}]", msg, "\n" + "=" * 40)
-            else:
+                continue
+            try:
                 send_to_telegram(msg, chat)
+            except Exception as ex:  # בריף חתוך — שתדע, לא רק שתראה פחות הודעות
+                try:
+                    send_to_telegram(f"⚠️ בוט החדשות נעצר אחרי {n} מתוך {len(out)} הודעות:\n"
+                                     f"{esc(type(ex).__name__)}: {esc(str(ex)[:200])}")
+                except Exception:
+                    pass
+                raise
         st.done(f"נשלחו {len(public)} הודעות" + (" לערוץ" if CHANNEL_ID else " בפרטי") + (f" ו-{len(private)} אליך בפרטי" if private else ""),
                 messages=len(public) + len(private))
     items = sum(m.count("🔹") for m in public)
