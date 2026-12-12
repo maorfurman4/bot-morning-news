@@ -18,6 +18,11 @@ on:
         type: string
         default: ""
 
+# שתי הפעלות באותו רגע (AURA + ידנית) רצות בתור, לא במקביל — השנייה רואה שהראשונה הצליחה ומדלגת
+concurrency:
+  group: morning-brief
+  cancel-in-progress: false
+
 permissions:
   contents: read
   actions: read

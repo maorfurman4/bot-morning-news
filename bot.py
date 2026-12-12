@@ -1169,24 +1169,72 @@ def chunks(blocks: list, limit: int = 3900) -> list:
 # ─── שליחה ───────────────────────────────────────────────────────────────────
 # =============================================================================
 
-def send_to_telegram(text: str, chat_id: str = "") -> None:
-    # 12.12: "Connection reset" באמצע הבריף הפיל את הריצה אחרי 2 הודעות. 3 ניסיונות, 5 שניות ביניהם.
-    # shortcut: חיבור שנפל אחרי שטלגרם קיבל את ההודעה יכול לשלוח אותה פעמיים — עדיף מבריף חתוך
-    for attempt in range(3):
+TG_LIMIT = 4096
+
+def split_message(text: str, limit: int = 4000) -> list:
+    """הודעה ארוכה מדי לטלגרם → חלקים לפי שורות (שורה בודדת ארוכה מדי נחתכת)."""
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if cur:
+                parts.append(cur)
+                cur = ""
+            parts.append(line[:limit])
+            line = line[limit:]
+        if cur and len(cur) + 1 + len(line) > limit:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    return parts + [cur] if cur else parts
+
+def send_to_telegram(text: str, chat_id: str = "", tries: int = 4) -> None:
+    """שולח הודעה אחת; מה שזמני מנוסה שוב, מה שקבוע זורק שגיאה עם הסיבה של טלגרם (12.12: בריף נחתך ב-Connection reset).
+    - חיבור שנפל / timeout / 5xx → עוד ניסיון אחרי 5, 10, 20 שניות
+    - 429 → מחכה כמה שטלגרם ביקש (עד 60 שניות)
+    - HTML שטלגרם לא מצליח לקרוא → אותה הודעה כטקסט רגיל
+    - ארוכה מ-4096 → מפוצלת לפי שורות
+    - 400/403 אחר (ערוץ לא נמצא, הבוט הוסר) → בלי ניסיון חוזר
+    shortcut: חיבור שנפל אחרי שטלגרם כבר קיבל את ההודעה יכול לשלוח אותה פעמיים — עדיף מבריף חתוך."""
+    if len(text) > TG_LIMIT:
+        for part in split_message(text):
+            send_to_telegram(part, chat_id, tries)
+        return
+    body = {"chat_id": chat_id or CHAT_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    why = ""
+    for attempt in range(tries):
+        wait = 5 * 2 ** attempt
         try:
-            resp = requests.post(
-                f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
-                json={"chat_id": chat_id or CHAT_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
-                timeout=30,
-            )
-            break
-        except requests.ConnectionError:
-            if attempt == 2:
-                raise
-            time.sleep(5)
-    if resp.status_code != 200:
-        # בלי זה ההרצה ב-Actions מסומנת כהצלחה גם כשההודעה לא הגיעה
-        raise RuntimeError(f"Telegram {resp.status_code}: {resp.text[:300]}")
+            resp = requests.post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage", json=body, timeout=30)
+        except (requests.ConnectionError, requests.Timeout) as ex:
+            why = f"{type(ex).__name__}: {str(ex)[:200]}"
+        else:
+            if resp.status_code == 200:
+                return
+            why = f"Telegram {resp.status_code}: {resp.text[:300]}"
+            try:
+                info = resp.json()
+            except ValueError:
+                info = {}
+            desc = str(info.get("description", "")).lower()
+            if resp.status_code == 429:
+                wait = min(int((info.get("parameters") or {}).get("retry_after") or wait), 60)
+            elif resp.status_code == 400 and "parse" in desc and body.get("parse_mode"):
+                body = {**body, "text": html.unescape(re.sub(r"<[^>]+>", "", text))}
+                body.pop("parse_mode")
+                continue  # מיד, כטקסט רגיל
+            elif resp.status_code == 400 and "too long" in desc:
+                for part in split_message(body["text"], 3000):
+                    send_to_telegram(part, chat_id, tries)
+                return
+            elif resp.status_code < 500:
+                raise RuntimeError(why.replace(TELEGRAM_TOKEN, "***") if TELEGRAM_TOKEN else why)  # בלי זה ההרצה ב-Actions מסומנת כהצלחה גם כשההודעה לא הגיעה
+        if TELEGRAM_TOKEN:  # השגיאה של requests כוללת את ה-URL, ובו הטוקן — לא בלוג ולא בהתראה
+            why = why.replace(TELEGRAM_TOKEN, "***")
+        if attempt < tries - 1:
+            print(f"⚠️ Telegram send failed ({why[:120]}); retry in {wait}s")
+            time.sleep(wait)
+    raise RuntimeError(why)
 
 # ── AURA HQ: כל תחנה בבוט מדווחת למשרד מה היא עושה (שורה ב-Supabase, דרך aura_report.py) ──
 os.environ.setdefault("SUPABASE_URL", "https://oglhuhnppdlekviodkjb.supabase.co")
@@ -1331,19 +1379,24 @@ if __name__ == "__main__":
         public, private, CHANNEL_ID = [m for m in public if any(h in m for h in heads)], [], ""
     with station("courier", "שולח את הבריף בטלגרם") as st:
         out = [(m, CHANNEL_ID or CHAT_ID) for m in public] + [(m, CHAT_ID) for m in private]
+        failed = []
         for n, (msg, chat) in enumerate(out):
             if "--dry-run" in sys.argv:
                 print(f"[{'channel' if chat == CHANNEL_ID and CHANNEL_ID else 'private'}]", msg, "\n" + "=" * 40)
                 continue
             try:
                 send_to_telegram(msg, chat)
-            except Exception as ex:  # בריף חתוך — שתדע, לא רק שתראה פחות הודעות
-                try:
-                    send_to_telegram(f"⚠️ בוט החדשות נעצר אחרי {n} מתוך {len(out)} הודעות:\n"
-                                     f"{esc(type(ex).__name__)}: {esc(str(ex)[:200])}")
-                except Exception:
-                    pass
-                raise
+            except Exception as ex:  # הודעה אחת שנכשלה לא עוצרת את השאר
+                failed.append((n + 1, f"{type(ex).__name__}: {str(ex)[:150]}"))
+        if not out:
+            failed.append((0, "הבריף יצא ריק — אין אף הודעה לשלוח"))
+        if failed and "--dry-run" not in sys.argv:  # שתדע, לא רק שתראה פחות הודעות
+            lines = "\n".join(f"• {'הודעה ' + str(k) if k else 'כלום'}: {esc(w)}" for k, w in failed)
+            try:
+                send_to_telegram(f"⚠️ <b>בוט החדשות: נשלחו {len(out) - len([k for k, _ in failed if k])} מתוך {len(out)} הודעות</b>\n{lines}")
+            except Exception:
+                pass
+            raise RuntimeError(f"{len(failed)} messages failed: {failed[0][1]}")
         st.done(f"נשלחו {len(public)} הודעות" + (" לערוץ" if CHANNEL_ID else " בפרטי") + (f" ו-{len(private)} אליך בפרטי" if private else ""),
                 messages=len(public) + len(private))
     items = sum(m.count("🔹") for m in public)
